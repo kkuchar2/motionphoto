@@ -1,4 +1,4 @@
-import { useCallback, useId, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { FileArrowUp, SpinnerGap } from '@phosphor-icons/react'
 import { MOTION_PHOTO_ACCEPT, snapshotFiles } from '@/lib/files'
 import { MotionPhotoIcon } from '@/components/MotionPhotoIcon'
@@ -12,60 +12,127 @@ type Props = {
   hasMedia?: boolean
 }
 
+type OpenFilePickerWindow = Window & {
+  showOpenFilePicker?: (options?: {
+    multiple?: boolean
+    types?: Array<{
+      description?: string
+      accept: Record<string, string[]>
+    }>
+  }) => Promise<Array<{ getFile: () => Promise<File> }>>
+}
+
 function readErrorMessage(err: unknown): string {
   if (err instanceof DOMException && err.name === 'NotReadableError') {
-    return 'Could not read the file (browser revoked access). Try selecting it again.'
+    return 'Could not read the file (browser revoked access). Try drag-and-drop instead of the file picker.'
   }
   if (err instanceof Error && err.message) return err.message
   return 'Could not read the file. Try selecting it again.'
 }
 
+async function pickWithFileSystemAccess(): Promise<File[] | null> {
+  const w = window as OpenFilePickerWindow
+  if (typeof w.showOpenFilePicker !== 'function') return null
+
+  const handles = await w.showOpenFilePicker({
+    multiple: true,
+    types: [
+      {
+        description: 'Motion Photo / Live Photo',
+        accept: {
+          'image/jpeg': ['.jpg', '.jpeg'],
+          'image/heic': ['.heic', '.heif'],
+          'image/*': ['.jpg', '.jpeg', '.heic', '.heif', '.png', '.webp'],
+          'video/quicktime': ['.mov'],
+          'video/mp4': ['.mp4', '.m4v'],
+        },
+      },
+    ],
+  })
+  return Promise.all(handles.map((h) => h.getFile()))
+}
+
 /**
  * Compact drop zone + file input.
- * Chromium revokes File handles if the input is disabled/cleared (or React
- * re-renders) before arrayBuffer() finishes — start the clone in the same
- * turn as change/drop, and never disable the <input> until the clone is done.
- * @see https://crbug.com/1063576
+ *
+ * Chromium often revokes `<input type="file">` handles if anything re-renders
+ * before `arrayBuffer()` finishes (https://crbug.com/1063576). Mitigations:
+ * - Prefer `showOpenFilePicker` (durable handles) when available
+ * - Start cloning in the same turn as change/drop with **no** setState until done
+ * - Keep `<input>` outside busy chrome; never disable it mid-read
  */
 export function FileInput({ onFiles, onReadError, disabled, hasMedia }: Props) {
   const id = useId()
   const inputRef = useRef<HTMLInputElement>(null)
+  const onFilesRef = useRef(onFiles)
+  const onReadErrorRef = useRef(onReadError)
+  const disabledRef = useRef(disabled)
+  const readingLock = useRef(false)
   const [dragOver, setDragOver] = useState(false)
   const [reading, setReading] = useState(false)
 
-  const takeFiles = useCallback(
-    async (list: FileList | File[] | null, source: string, input?: HTMLInputElement | null) => {
-      if (!list || list.length === 0 || disabled || reading) {
-        return
-      }
+  useEffect(() => {
+    onFilesRef.current = onFiles
+  }, [onFiles])
+  useEffect(() => {
+    onReadErrorRef.current = onReadError
+  }, [onReadError])
+  useEffect(() => {
+    disabledRef.current = disabled
+  }, [disabled])
 
-      const originals = Array.from(list)
-      log.info('input', source, {
-        count: originals.length,
-        names: originals.map((f) => f.name),
-      })
+  const takeFiles = useCallback(async (list: FileList | File[] | null, source: string) => {
+    if (!list || list.length === 0 || disabledRef.current || readingLock.current) {
+      return
+    }
 
-      // Start byte copies in this synchronous turn — before any setState.
-      // setReading / disabled on <input> mid-read → NotReadableError in Chromium.
-      const clonePromise = snapshotFiles(originals)
+    const input = inputRef.current
+    const originals = Array.from(list)
+    log.info('input', source, {
+      count: originals.length,
+      names: originals.map((f) => f.name),
+    })
 
+    readingLock.current = true
+    // IMPORTANT: no setState here — React re-render mid-read → NotReadableError.
+    const clonePromise = snapshotFiles(originals)
+
+    try {
+      const clones = await clonePromise
+      if (input) input.value = ''
       setReading(true)
       try {
-        const clones = await clonePromise
-        if (input) input.value = ''
-        await onFiles(clones)
-      } catch (err) {
-        if (input) input.value = ''
-        log.error('input', `${source} failed`, err)
-        onReadError?.(readErrorMessage(err))
+        await onFilesRef.current(clones)
       } finally {
         setReading(false)
       }
-    },
-    [disabled, onFiles, onReadError, reading],
-  )
+    } catch (err) {
+      if (input) input.value = ''
+      log.error('input', `${source} failed`, err)
+      onReadErrorRef.current?.(readErrorMessage(err))
+    } finally {
+      readingLock.current = false
+    }
+  }, [])
 
-  const busy = disabled || reading
+  const openPicker = useCallback(async () => {
+    if (disabledRef.current || readingLock.current) return
+
+    try {
+      const picked = await pickWithFileSystemAccess()
+      if (picked) {
+        await takeFiles(picked, 'file-picker')
+        return
+      }
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') return
+      log.warn('input', 'showOpenFilePicker unavailable/failed — using <input>', err)
+    }
+
+    inputRef.current?.click()
+  }, [takeFiles])
+
+  const busy = Boolean(disabled) || reading
 
   return (
     <div className="flex flex-col gap-1.5">
@@ -87,14 +154,12 @@ export function FileInput({ onFiles, onReadError, disabled, hasMedia }: Props) {
           'active:scale-[0.995]',
         ].join(' ')}
         onClick={() => {
-          if (busy) return
-          inputRef.current?.click()
+          void openPicker()
         }}
         onKeyDown={(e) => {
-          if (busy) return
           if (e.key === 'Enter' || e.key === ' ') {
             e.preventDefault()
-            inputRef.current?.click()
+            void openPicker()
           }
         }}
         onDragEnter={(e) => {
@@ -146,28 +211,22 @@ export function FileInput({ onFiles, onReadError, disabled, hasMedia }: Props) {
               : 'Samsung .jpg · Apple still + .mov'}
           </p>
         </div>
-
-        {/*
-          Do not set disabled while `reading`: Chromium revokes in-flight
-          File.arrayBuffer() when the input becomes disabled.
-          Gate opens via the drop-zone pointer-events / click guard instead.
-        */}
-        <input
-          ref={inputRef}
-          id={id}
-          type="file"
-          name="motion-photo"
-          accept={MOTION_PHOTO_ACCEPT}
-          multiple
-          disabled={disabled}
-          className="sr-only"
-          autoComplete="off"
-          onChange={(e) => {
-            const input = e.currentTarget
-            void takeFiles(input.files, 'file-input', input)
-          }}
-        />
       </div>
+
+      <input
+        ref={inputRef}
+        id={id}
+        type="file"
+        name="motion-photo"
+        accept={MOTION_PHOTO_ACCEPT}
+        multiple
+        disabled={disabled}
+        className="sr-only"
+        autoComplete="off"
+        onChange={(e) => {
+          void takeFiles(e.currentTarget.files, 'file-input')
+        }}
+      />
 
       <p className="hidden text-xs text-(--muted) sm:block">
         Files stay on this device. Nothing is uploaded.

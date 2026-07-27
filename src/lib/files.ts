@@ -1,38 +1,5 @@
 import { formatBytes, log } from '@/lib/log'
 
-/**
- * Chromium can revoke File permission if the `<input type="file">` is
- * disabled/cleared or React re-renders before the read finishes
- * (https://crbug.com/1063576). Call from the change/drop handler in the same
- * synchronous turn — start arrayBuffer() before any setState.
- */
-export async function snapshotFile(file: File): Promise<File> {
-  const t0 = performance.now()
-  log.debug('snapshot', `arrayBuffer() ${file.name}`, { size: file.size })
-  try {
-    const buffer = await file.arrayBuffer()
-    const clone = new File([buffer], file.name, {
-      type: file.type,
-      lastModified: file.lastModified,
-    })
-    log.debug('snapshot', `Cloned ${file.name} in ${Math.round(performance.now() - t0)}ms`, {
-      bytes: buffer.byteLength,
-    })
-    return clone
-  } catch (err) {
-    log.error('snapshot', `Failed to read ${file.name}`, err)
-    throw err
-  }
-}
-
-export async function snapshotFiles(files: FileList | File[]): Promise<File[]> {
-  const list = Array.from(files)
-  log.info('snapshot', `Cloning ${list.length} file(s) into memory`)
-  // Kick off every arrayBuffer() before awaiting — same tick as the event.
-  const pending = list.map((f) => snapshotFile(f))
-  return Promise.all(pending)
-}
-
 /** Accept list for Samsung Motion Photos + Apple Live Photo pairs. */
 export const MOTION_PHOTO_ACCEPT =
   'image/jpeg,image/jpg,image/heic,image/heif,image/*,video/quicktime,video/mp4,.jpg,.jpeg,.heic,.heif,.mov,.mp4'
@@ -52,6 +19,77 @@ export function isVideoFile(file: File): boolean {
 
 export function stem(name: string): string {
   return name.replace(/\.[^.]+$/, '').toLowerCase()
+}
+
+function readWithFileReader(blob: Blob): Promise<ArrayBuffer> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => {
+      if (reader.result instanceof ArrayBuffer) resolve(reader.result)
+      else reject(new Error('FileReader did not return ArrayBuffer'))
+    }
+    reader.onerror = () => reject(reader.error ?? new Error('FileReader failed'))
+    reader.readAsArrayBuffer(blob)
+  })
+}
+
+/**
+ * Read file bytes into an ArrayBuffer while the picker handle is still valid.
+ * Prefer starting this in the same synchronous turn as `change`/`drop`, and
+ * do not update React state (or disable/clear the input) until it resolves.
+ * @see https://crbug.com/1063576
+ */
+export async function readFileBytes(file: Blob): Promise<ArrayBuffer> {
+  try {
+    return await file.arrayBuffer()
+  } catch (first) {
+    log.warn('snapshot', 'arrayBuffer() failed — trying FileReader', first)
+    try {
+      return await readWithFileReader(file)
+    } catch (second) {
+      log.warn('snapshot', 'FileReader failed — trying object URL fetch', second)
+      const url = URL.createObjectURL(file)
+      try {
+        const res = await fetch(url)
+        if (!res.ok) throw new Error(`fetch ${res.status}`)
+        return await res.arrayBuffer()
+      } finally {
+        URL.revokeObjectURL(url)
+      }
+    }
+  }
+}
+
+/**
+ * Chromium can revoke File permission if React re-renders / the input is
+ * disabled or cleared before the read finishes. Call from change/drop with
+ * **no setState** until this promise settles.
+ */
+export async function snapshotFile(file: File): Promise<File> {
+  const t0 = performance.now()
+  log.debug('snapshot', `arrayBuffer() ${file.name}`, { size: file.size })
+  try {
+    const buffer = await readFileBytes(file)
+    const clone = new File([buffer], file.name, {
+      type: file.type,
+      lastModified: file.lastModified,
+    })
+    log.debug('snapshot', `Cloned ${file.name} in ${Math.round(performance.now() - t0)}ms`, {
+      bytes: buffer.byteLength,
+    })
+    return clone
+  } catch (err) {
+    log.error('snapshot', `Failed to read ${file.name}`, err)
+    throw err
+  }
+}
+
+export async function snapshotFiles(files: FileList | File[]): Promise<File[]> {
+  const list = Array.from(files)
+  log.info('snapshot', `Cloning ${list.length} file(s) into memory`)
+  // Kick off every read before awaiting — same tick as the event handler.
+  const pending = list.map((f) => snapshotFile(f))
+  return Promise.all(pending)
 }
 
 export { formatBytes }
