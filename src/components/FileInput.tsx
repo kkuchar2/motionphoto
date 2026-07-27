@@ -12,10 +12,20 @@ type Props = {
   hasMedia?: boolean
 }
 
+function readErrorMessage(err: unknown): string {
+  if (err instanceof DOMException && err.name === 'NotReadableError') {
+    return 'Could not read the file (browser revoked access). Try selecting it again.'
+  }
+  if (err instanceof Error && err.message) return err.message
+  return 'Could not read the file. Try selecting it again.'
+}
+
 /**
  * Compact drop zone + file input.
- * Chromium revokes File handles if the input value is cleared (or the picker
- * closes) before arrayBuffer() finishes — so we clone bytes first, then clear.
+ * Chromium revokes File handles if the input is disabled/cleared (or React
+ * re-renders) before arrayBuffer() finishes — start the clone in the same
+ * turn as change/drop, and never disable the <input> until the clone is done.
+ * @see https://crbug.com/1063576
  */
 export function FileInput({ onFiles, onReadError, disabled, hasMedia }: Props) {
   const id = useId()
@@ -25,7 +35,7 @@ export function FileInput({ onFiles, onReadError, disabled, hasMedia }: Props) {
 
   const takeFiles = useCallback(
     async (list: FileList | File[] | null, source: string, input?: HTMLInputElement | null) => {
-      if (!list || list.length === 0 || disabled) {
+      if (!list || list.length === 0 || disabled || reading) {
         return
       }
 
@@ -35,25 +45,24 @@ export function FileInput({ onFiles, onReadError, disabled, hasMedia }: Props) {
         names: originals.map((f) => f.name),
       })
 
+      // Start byte copies in this synchronous turn — before any setState.
+      // setReading / disabled on <input> mid-read → NotReadableError in Chromium.
+      const clonePromise = snapshotFiles(originals)
+
       setReading(true)
       try {
-        // Must finish before clearing <input value> (crbug.com/1063576).
-        const clones = await snapshotFiles(originals)
+        const clones = await clonePromise
         if (input) input.value = ''
         await onFiles(clones)
       } catch (err) {
         if (input) input.value = ''
         log.error('input', `${source} failed`, err)
-        const message =
-          err instanceof Error
-            ? err.message
-            : 'Could not read the file (browser permission). Try selecting it again.'
-        onReadError?.(message)
+        onReadError?.(readErrorMessage(err))
       } finally {
         setReading(false)
       }
     },
-    [disabled, onFiles, onReadError],
+    [disabled, onFiles, onReadError, reading],
   )
 
   const busy = disabled || reading
@@ -65,6 +74,7 @@ export function FileInput({ onFiles, onReadError, disabled, hasMedia }: Props) {
         tabIndex={busy ? -1 : 0}
         aria-controls={id}
         aria-disabled={busy || undefined}
+        aria-busy={reading || undefined}
         aria-label="Choose Motion Photo or Live Photo files"
         className={[
           'group relative flex cursor-pointer items-center gap-3 rounded-[var(--radius)] border border-dashed px-3 py-2.5 text-left transition-[border-color,background-color,transform] duration-150 sm:py-3',
@@ -76,8 +86,12 @@ export function FileInput({ onFiles, onReadError, disabled, hasMedia }: Props) {
           'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--ring)',
           'active:scale-[0.995]',
         ].join(' ')}
-        onClick={() => inputRef.current?.click()}
+        onClick={() => {
+          if (busy) return
+          inputRef.current?.click()
+        }}
         onKeyDown={(e) => {
+          if (busy) return
           if (e.key === 'Enter' || e.key === ' ') {
             e.preventDefault()
             inputRef.current?.click()
@@ -133,6 +147,11 @@ export function FileInput({ onFiles, onReadError, disabled, hasMedia }: Props) {
           </p>
         </div>
 
+        {/*
+          Do not set disabled while `reading`: Chromium revokes in-flight
+          File.arrayBuffer() when the input becomes disabled.
+          Gate opens via the drop-zone pointer-events / click guard instead.
+        */}
         <input
           ref={inputRef}
           id={id}
@@ -140,7 +159,7 @@ export function FileInput({ onFiles, onReadError, disabled, hasMedia }: Props) {
           name="motion-photo"
           accept={MOTION_PHOTO_ACCEPT}
           multiple
-          disabled={busy}
+          disabled={disabled}
           className="sr-only"
           autoComplete="off"
           onChange={(e) => {
