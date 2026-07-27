@@ -2,7 +2,7 @@ import { useId, useRef } from 'react'
 import { MOTION_PHOTO_ACCEPT } from '@/lib/files'
 
 type Props = {
-  onFiles: (files: FileList) => void
+  onFiles: (files: FileList) => void | Promise<void>
   disabled?: boolean
 }
 
@@ -26,7 +26,7 @@ export function FileInput({ onFiles, disabled }: Props) {
         className="block w-full cursor-pointer rounded-[var(--radius)] border border-(--border) bg-(--surface) px-3 py-2.5 text-sm text-(--ink) file:mr-3 file:cursor-pointer file:rounded-[var(--radius)] file:border-0 file:bg-(--accent-soft) file:px-3 file:py-1.5 file:font-medium file:text-(--accent) hover:border-(--accent)/40 disabled:cursor-not-allowed disabled:opacity-50"
         onChange={(e) => {
           const files = e.target.files
-          if (files && files.length > 0) onFiles(files)
+          if (files && files.length > 0) void onFiles(files)
         }}
       />
       <p className="text-xs leading-relaxed text-(--muted)">

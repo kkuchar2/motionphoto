@@ -1,5 +1,5 @@
 import type { MotionPhotoInput } from 'motion-photo'
-import { isImageFile, isVideoFile, stem } from './files'
+import { isImageFile, isVideoFile, snapshotFiles, stem } from './files'
 
 export type ResolvedSource =
   | { kind: 'samsung'; src: File; label: string }
@@ -9,9 +9,11 @@ export type ResolvedSource =
 /**
  * Samsung / Google: one JPEG with embedded MP4.
  * Apple Live Photo: still + paired .MOV (same base name preferred).
+ *
+ * Snapshots File handles into memory first (Chromium File permission bug).
  */
-export function resolveMotionInput(files: FileList | File[]): ResolvedSource {
-  const list = Array.from(files)
+export async function resolveMotionInput(files: FileList | File[]): Promise<ResolvedSource> {
+  const list = await snapshotFiles(files)
   if (list.length === 0) {
     return { kind: 'error', message: 'Choose a Motion Photo or Live Photo pair.' }
   }
