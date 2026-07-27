@@ -25,10 +25,13 @@ export type ResolvedSource =
  * Samsung / Google: one JPEG with embedded MP4.
  * Apple Live Photo: still + paired .MOV (same base name preferred).
  *
- * Snapshots File handles into memory first (Chromium File permission bug).
+ * Expects durable in-memory File clones (snapshot before clearing <input>).
  * Pre-splits Motion Photos so we can detect HEVC and avoid black playback.
  */
-export async function resolveMotionInput(files: FileList | File[]): Promise<ResolvedSource> {
+export async function resolveMotionInput(
+  files: FileList | File[],
+  opts: { alreadyCloned?: boolean } = {},
+): Promise<ResolvedSource> {
   const incoming = Array.from(files)
   log.info('resolve', `Incoming selection (${incoming.length})`, {
     names: incoming.map((f) => ({
@@ -36,12 +39,14 @@ export async function resolveMotionInput(files: FileList | File[]): Promise<Reso
       type: f.type,
       size: f.size,
     })),
+    alreadyCloned: Boolean(opts.alreadyCloned),
   })
 
   const t0 = performance.now()
-  const list = await snapshotFiles(incoming)
-  log.info('resolve', `Snapshot complete in ${Math.round(performance.now() - t0)}ms`, {
+  const list = opts.alreadyCloned ? incoming : await snapshotFiles(incoming)
+  log.info('resolve', `Files ready in ${Math.round(performance.now() - t0)}ms`, {
     count: list.length,
+    snapshotted: !opts.alreadyCloned,
   })
 
   if (list.length === 0) {

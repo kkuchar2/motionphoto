@@ -1,9 +1,9 @@
 import { formatBytes, log } from '@/lib/log'
 
 /**
- * Chromium can revoke File permission after the input changes / React remounts
- * (https://crbug.com/1063576). Read bytes immediately while the handle is
- * still valid, then rebuild an in-memory File (tus-js-client workaround).
+ * Chromium can revoke File permission after the input value is cleared or the
+ * picker closes (https://crbug.com/1063576). Call this in the change/drop
+ * handler *before* clearing `<input value>` or any React setState that remounts.
  */
 export async function snapshotFile(file: File): Promise<File> {
   const t0 = performance.now()
@@ -27,7 +27,8 @@ export async function snapshotFile(file: File): Promise<File> {
 export async function snapshotFiles(files: FileList | File[]): Promise<File[]> {
   const list = Array.from(files)
   log.info('snapshot', `Cloning ${list.length} file(s) into memory`)
-  return Promise.all(list.map(snapshotFile))
+  // Start all reads in the same turn — don't await anything else first.
+  return Promise.all(list.map((f) => snapshotFile(f)))
 }
 
 /** Accept list for Samsung Motion Photos + Apple Live Photo pairs. */

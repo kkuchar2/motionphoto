@@ -1,9 +1,9 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { LivePhoto } from 'motion-photo/react'
 import type { MotionPhotoInput, PlayerState } from 'motion-photo'
+import { Play } from '@phosphor-icons/react'
 import { MotionPhotoIcon } from '@/components/MotionPhotoIcon'
 import { Skeleton } from '@/components/Skeleton'
-import { CodecWarning } from '@/components/CodecWarning'
 import { log } from '@/lib/log'
 
 type Props = {
@@ -13,25 +13,41 @@ type Props = {
   playOnceOnLoad?: boolean
   videoCodec?: string | null
   videoPlayable?: boolean | null
-  blockedReason?: string | null
   onPlayerInfo?: (info: { state: PlayerState; hasVideo: boolean | null }) => void
+}
+
+function formatClock(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds < 0) return '0:00'
+  const s = Math.floor(seconds)
+  const m = Math.floor(s / 60)
+  const r = s % 60
+  return `${m}:${r.toString().padStart(2, '0')}`
 }
 
 export function Player({
   src,
   label,
   kind,
-  playOnceOnLoad = true,
   videoCodec,
   videoPlayable,
-  blockedReason,
   onPlayerInfo,
 }: Props) {
+  const stageRef = useRef<HTMLDivElement>(null)
   const [booting, setBooting] = useState(true)
+  const [state, setState] = useState<PlayerState>('idle')
+  const [currentTime, setCurrentTime] = useState(0)
+  const [duration, setDuration] = useState(0)
+
   const blocked = videoPlayable === false
+  const canPlay = !blocked && videoPlayable !== false
+  const isPlaying = state === 'playing'
+  const showTapHint = canPlay && (state === 'ready' || state === 'paused' || state === 'idle')
 
   useEffect(() => {
     setBooting(true)
+    setState('idle')
+    setCurrentTime(0)
+    setDuration(0)
     log.info('player', `Mount / load ${label}`, {
       kind,
       srcType: describeSrc(src),
@@ -44,6 +60,49 @@ export function Player({
       window.clearTimeout(t)
     }
   }, [src, label, kind, videoCodec, videoPlayable])
+
+  useEffect(() => {
+    if (!isPlaying) return
+    const root = stageRef.current
+    if (!root) return
+
+    const bind = (video: HTMLVideoElement) => {
+      const tick = () => {
+        setCurrentTime(video.currentTime || 0)
+        if (Number.isFinite(video.duration) && video.duration > 0) {
+          setDuration(video.duration)
+        }
+      }
+      tick()
+      video.addEventListener('timeupdate', tick)
+      video.addEventListener('loadedmetadata', tick)
+      video.addEventListener('durationchange', tick)
+      const id = window.setInterval(tick, 100)
+      return () => {
+        video.removeEventListener('timeupdate', tick)
+        video.removeEventListener('loadedmetadata', tick)
+        video.removeEventListener('durationchange', tick)
+        window.clearInterval(id)
+      }
+    }
+
+    const existing = root.querySelector('video')
+    if (existing) return bind(existing)
+
+    const observer = new MutationObserver(() => {
+      const video = root.querySelector('video')
+      if (video) {
+        observer.disconnect()
+        cleanup = bind(video)
+      }
+    })
+    let cleanup: (() => void) | undefined
+    observer.observe(root, { childList: true, subtree: true })
+    return () => {
+      observer.disconnect()
+      cleanup?.()
+    }
+  }, [isPlaying, src])
 
   return (
     <section
@@ -59,11 +118,10 @@ export function Player({
         </p>
       </div>
 
-      {blocked && (
-        <CodecWarning codec={videoCodec} reason={blockedReason} />
-      )}
-
-      <div className="relative mx-auto flex min-h-0 w-full flex-1 items-center justify-center overflow-hidden rounded-[var(--radius)] border border-(--border) bg-(--stage)">
+      <div
+        ref={stageRef}
+        className="mp-stage relative mx-auto flex min-h-0 w-full flex-1 items-center justify-center overflow-hidden border border-(--border) bg-(--stage)"
+      >
         {booting && (
           <div className="absolute inset-0 z-20">
             <Skeleton className="h-full w-full rounded-none" label="Preparing player…" />
@@ -80,16 +138,20 @@ export function Player({
           config={{
             trigger: 'click',
             showLiveBadge: false,
-            playOnceOnLoad: playOnceOnLoad && !blocked,
+            playOnceOnLoad: false,
             muted: true,
             showMuteButton: blocked ? false : 'auto',
             theme: { variant: 'dark' },
-            onStateChange: (state) => {
-              log.info('player', `state → ${state}`, { label })
-              if (state === 'ready' || state === 'playing' || state === 'paused' || state === 'error') {
+            onStateChange: (next) => {
+              log.info('player', `state → ${next}`, { label })
+              setState(next)
+              if (next === 'ready' || next === 'playing' || next === 'paused' || next === 'error') {
                 setBooting(false)
               }
-              onPlayerInfo?.({ state, hasVideo: null })
+              if (next === 'ready' || next === 'paused') {
+                setCurrentTime(0)
+              }
+              onPlayerInfo?.({ state: next, hasVideo: null })
             },
             onPlay: () => log.info('player', 'play', { label }),
             onPause: () => log.info('player', 'pause', { label }),
@@ -102,26 +164,52 @@ export function Player({
         />
 
         <div
-          className="pointer-events-none absolute left-2.5 top-2.5 z-10 text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.7)]"
+          className="pointer-events-none absolute inset-x-0 top-0 z-10 h-20 bg-linear-to-b from-black/75 to-transparent"
+          aria-hidden="true"
+        />
+        <div
+          className="pointer-events-none absolute inset-x-0 bottom-0 z-10 h-24 bg-linear-to-t from-black/80 to-transparent"
+          aria-hidden="true"
+        />
+
+        <div
+          className="pointer-events-none absolute left-3 top-3 z-20 text-white drop-shadow-[0_1px_3px_rgba(0,0,0,0.85)]"
           aria-hidden="true"
         >
-          <MotionPhotoIcon size={24} />
+          <MotionPhotoIcon size={26} />
         </div>
 
+        {showTapHint && (
+          <div className="pointer-events-none absolute inset-x-0 bottom-3 z-20 flex justify-center px-3">
+            <span className="inline-flex items-center rounded-full border border-white/35 bg-black/35 px-3 py-1 text-[0.7rem] font-medium tracking-wide text-white/95 backdrop-blur-[2px]">
+              Tap to play motion photo
+            </span>
+          </div>
+        )}
+
+        {isPlaying && (
+          <div className="pointer-events-none absolute inset-x-0 bottom-3 z-20 flex justify-center px-3">
+            <span
+              className="inline-flex items-center gap-1.5 rounded-full border border-white/35 bg-black/45 px-3 py-1 text-[0.7rem] font-medium tracking-wide text-white/95 backdrop-blur-[2px] tabular-nums"
+              aria-live="off"
+            >
+              <Play size={12} weight="fill" aria-hidden="true" />
+              <span>
+                {formatClock(currentTime)}
+                {duration > 0 ? ` / ${formatClock(duration)}` : ''}
+              </span>
+            </span>
+          </div>
+        )}
+
         {blocked && (
-          <div className="pointer-events-none absolute bottom-2.5 left-2.5 right-2.5 z-10">
-            <span className="inline-flex max-w-full items-center rounded-[var(--radius)] bg-black/70 px-2 py-1 font-mono text-[0.65rem] uppercase tracking-wide text-amber-200 backdrop-blur-sm">
+          <div className="pointer-events-none absolute inset-x-0 bottom-3 z-20 flex justify-center px-3">
+            <span className="inline-flex items-center rounded-full border border-amber-200/40 bg-black/45 px-3 py-1 text-[0.7rem] font-medium tracking-wide text-amber-100">
               HEVC not supported · still only
             </span>
           </div>
         )}
       </div>
-
-      <p className="shrink-0 text-xs text-(--muted)">
-        {blocked
-          ? 'Still frame only — embedded motion video cannot play in this browser.'
-          : 'Tap the photo to play.'}
-      </p>
     </section>
   )
 }

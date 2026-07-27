@@ -32,18 +32,18 @@ export default function App() {
     }
   }, [objectUrls])
 
-  const onFiles = async (files: FileList) => {
+  const onFiles = async (files: File[]) => {
     log.info('app', 'onFiles', {
       count: files.length,
-      names: Array.from(files).map((f) => f.name),
+      names: files.map((f) => f.name),
     })
     setBusy(true)
-    setResolved(null)
     setPlayerState(null)
     setHasVideo(null)
     try {
       for (const url of objectUrls) URL.revokeObjectURL(url)
-      const next = await resolveMotionInput(files)
+      // Files are already memory clones from FileInput — do not re-read disk handles.
+      const next = await resolveMotionInput(files, { alreadyCloned: true })
       log.info(
         'app',
         `resolve → ${next.kind}`,
@@ -101,7 +101,14 @@ export default function App() {
           <ThemeToggle />
         </div>
 
-        <FileInput onFiles={onFiles} disabled={busy} hasMedia={Boolean(playable)} />
+        <FileInput
+          onFiles={onFiles}
+          disabled={busy}
+          hasMedia={Boolean(playable)}
+          onReadError={(message) => {
+            setResolved({ kind: 'error', message })
+          }}
+        />
 
         {resolved?.kind === 'error' && (
           <ErrorBanner message={resolved.message} onDismiss={() => setResolved(null)} />
@@ -148,9 +155,6 @@ export default function App() {
               playOnceOnLoad={playable.meta.videoPlayable !== false && playable.meta.isMotion}
               videoCodec={playable.meta.videoCodec}
               videoPlayable={playable.meta.videoPlayable}
-              blockedReason={playable.meta.notes.find((n) =>
-                /HEVC|H\.265|playable|decode|browser/i.test(n),
-              )}
               onPlayerInfo={({ state }) => {
                 setPlayerState(state)
                 if (state === 'playing' || state === 'paused') setHasVideo(true)
