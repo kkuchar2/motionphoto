@@ -1,15 +1,13 @@
 # Motionphoto
 
-Minimal browser player for **Samsung Motion Photos** and **Apple Live Photos**.
-
-Processing stays on-device — files never leave your browser.
+Play **Samsung Motion Photos** and **Apple Live Photos** in the browser. Files never leave your device.
 
 ## Usage
 
-1. Choose a Motion Photo / Live Photo via the file input.
-2. Samsung / Google: one `.jpg` / `.jpeg` with embedded video.
-3. Apple: select the still (`.jpg` / `.heic`) **and** the paired `.mov` together.
-4. Click the preview to play.
+1. Drop or choose a Motion Photo / Live Photo.
+2. Samsung / Google: one `.jpg` with embedded video.
+3. Apple: multi-select the still (`.jpg` / `.heic`) and paired `.mov`.
+4. Tap the preview to play.
 
 ## Dev
 
@@ -24,4 +22,4 @@ Build for Cloudflare Pages (`dist/`):
 pnpm build
 ```
 
-Powered by [`motion-photo`](https://github.com/wjsoj/motion-photo).
+See [DESIGN.md](./DESIGN.md) for the visual system. Powered by [`motion-photo`](https://github.com/wjsoj/motion-photo).

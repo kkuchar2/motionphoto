@@ -7,8 +7,22 @@
       name="description"
       content="Play Samsung Motion Photos and Apple Live Photos entirely in your browser."
     />
-    <meta name="theme-color" content="#f4f2ee" />
+    <meta name="theme-color" content="#ffffff" />
+    <meta name="color-scheme" content="light dark" />
     <title>Motionphoto</title>
+    <script>
+      (function () {
+        try {
+          var t = localStorage.getItem('motionphoto-theme')
+          if (t !== 'light' && t !== 'dark') {
+            t = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
+          }
+          document.documentElement.setAttribute('data-theme', t)
+          var meta = document.querySelector('meta[name="theme-color"]')
+          if (meta) meta.setAttribute('content', t === 'dark' ? '#2e2e2e' : '#ffffff')
+        } catch (e) {}
+      })()
+    </script>
   </head>
   <body class="bg-(--bg) font-sans text-(--ink) antialiased">
     <div id="root"></div>

@@ -3,8 +3,12 @@ type Props = {
   size?: number
 }
 
-/** Samsung-style Motion Photo mark: stacked frames + play. */
+/** Samsung-style Motion Photo mark: same-size frames, shared baseline, X-only trail. */
 export function MotionPhotoIcon({ className, size = 28 }: Props) {
+  const frame = { w: 12.5, h: 12.5, rx: 2.75, y: 5.75 }
+  const frontX = 9.25
+  const step = 3.25
+
   return (
     <svg
       className={className}
@@ -15,40 +19,43 @@ export function MotionPhotoIcon({ className, size = 28 }: Props) {
       xmlns="http://www.w3.org/2000/svg"
       aria-hidden="true"
     >
-      {/* back frame */}
+      {/* back trail — same size & y as front */}
       <rect
-        x="1.75"
-        y="5.25"
-        width="12.5"
-        height="12.5"
-        rx="2.75"
+        x={frontX - step * 2}
+        y={frame.y}
+        width={frame.w}
+        height={frame.h}
+        rx={frame.rx}
         stroke="currentColor"
         strokeWidth="1.4"
-        opacity="0.35"
+        opacity="0.3"
       />
-      {/* mid frame */}
+      {/* mid trail */}
       <rect
-        x="4"
-        y="3.75"
-        width="13"
-        height="13"
-        rx="2.85"
+        x={frontX - step}
+        y={frame.y}
+        width={frame.w}
+        height={frame.h}
+        rx={frame.rx}
         stroke="currentColor"
         strokeWidth="1.4"
-        opacity="0.65"
+        opacity="0.55"
       />
       {/* front frame */}
       <rect
-        x="6.5"
-        y="2.25"
-        width="13.5"
-        height="13.5"
-        rx="3"
+        x={frontX}
+        y={frame.y}
+        width={frame.w}
+        height={frame.h}
+        rx={frame.rx}
         stroke="currentColor"
         strokeWidth="1.55"
       />
-      {/* play */}
-      <path d="M11.15 6.55v6.2L16.2 9.65 11.15 6.55Z" fill="currentColor" />
+      {/* play — centered in front frame */}
+      <path
+        d="M13.35 9.05v6.15L18.45 12.125 13.35 9.05Z"
+        fill="currentColor"
+      />
     </svg>
   )
 }
