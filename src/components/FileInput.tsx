@@ -2,6 +2,7 @@ import { useCallback, useId, useRef, useState } from 'react'
 import { FileArrowUp, SpinnerGap } from '@phosphor-icons/react'
 import { MOTION_PHOTO_ACCEPT } from '@/lib/files'
 import { MotionPhotoIcon } from '@/components/MotionPhotoIcon'
+import { log } from '@/lib/log'
 
 type Props = {
   onFiles: (files: FileList) => void | Promise<void>
@@ -16,8 +17,12 @@ export function FileInput({ onFiles, disabled, hasMedia }: Props) {
   const [dragOver, setDragOver] = useState(false)
 
   const takeFiles = useCallback(
-    (list: FileList | null) => {
+    (list: FileList | null, source: string) => {
       if (!list || list.length === 0 || disabled) return
+      log.info('input', source, {
+        count: list.length,
+        names: Array.from(list).map((f) => f.name),
+      })
       void onFiles(list)
     },
     [disabled, onFiles],
@@ -64,7 +69,7 @@ export function FileInput({ onFiles, disabled, hasMedia }: Props) {
         onDrop={(e) => {
           e.preventDefault()
           setDragOver(false)
-          takeFiles(e.dataTransfer.files)
+          takeFiles(e.dataTransfer.files, 'drop')
         }}
       >
         {disabled ? (
@@ -109,7 +114,7 @@ export function FileInput({ onFiles, disabled, hasMedia }: Props) {
           className="sr-only"
           autoComplete="off"
           onChange={(e) => {
-            takeFiles(e.target.files)
+            takeFiles(e.target.files, 'file-input')
             e.target.value = ''
           }}
         />

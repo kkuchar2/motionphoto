@@ -1,23 +1,49 @@
 import { useEffect, useState } from 'react'
 import { LivePhoto } from 'motion-photo/react'
-import type { MotionPhotoInput } from 'motion-photo'
+import type { MotionPhotoInput, PlayerState } from 'motion-photo'
 import { MotionPhotoIcon } from '@/components/MotionPhotoIcon'
 import { Skeleton } from '@/components/Skeleton'
+import { CodecWarning } from '@/components/CodecWarning'
+import { log } from '@/lib/log'
 
 type Props = {
   src: MotionPhotoInput
   label: string
   kind: 'samsung' | 'apple'
+  playOnceOnLoad?: boolean
+  videoCodec?: string | null
+  videoPlayable?: boolean | null
+  blockedReason?: string | null
+  onPlayerInfo?: (info: { state: PlayerState; hasVideo: boolean | null }) => void
 }
 
-export function Player({ src, label, kind }: Props) {
+export function Player({
+  src,
+  label,
+  kind,
+  playOnceOnLoad = true,
+  videoCodec,
+  videoPlayable,
+  blockedReason,
+  onPlayerInfo,
+}: Props) {
   const [booting, setBooting] = useState(true)
+  const blocked = videoPlayable === false
 
   useEffect(() => {
     setBooting(true)
+    log.info('player', `Mount / load ${label}`, {
+      kind,
+      srcType: describeSrc(src),
+      videoCodec,
+      videoPlayable,
+    })
     const t = window.setTimeout(() => setBooting(false), 80)
-    return () => window.clearTimeout(t)
-  }, [src])
+    return () => {
+      log.debug('player', `Unmount ${label}`)
+      window.clearTimeout(t)
+    }
+  }, [src, label, kind, videoCodec, videoPlayable])
 
   return (
     <section
@@ -33,7 +59,11 @@ export function Player({ src, label, kind }: Props) {
         </p>
       </div>
 
-      <div className="relative mx-auto min-h-0 w-full flex-1 overflow-hidden rounded-[var(--radius)] border border-(--border) bg-(--stage)">
+      {blocked && (
+        <CodecWarning codec={videoCodec} reason={blockedReason} />
+      )}
+
+      <div className="relative mx-auto flex min-h-0 w-full flex-1 items-center justify-center overflow-hidden rounded-[var(--radius)] border border-(--border) bg-(--stage)">
         {booting && (
           <div className="absolute inset-0 z-20">
             <Skeleton className="h-full w-full rounded-none" label="Preparing player…" />
@@ -46,18 +76,27 @@ export function Player({ src, label, kind }: Props) {
 
         <LivePhoto
           src={src}
-          className="h-full w-full"
+          className="mp-live max-h-full w-full"
           config={{
             trigger: 'click',
             showLiveBadge: false,
-            playOnceOnLoad: true,
+            playOnceOnLoad: playOnceOnLoad && !blocked,
             muted: true,
-            showMuteButton: 'auto',
+            showMuteButton: blocked ? false : 'auto',
             theme: { variant: 'dark' },
             onStateChange: (state) => {
+              log.info('player', `state → ${state}`, { label })
               if (state === 'ready' || state === 'playing' || state === 'paused' || state === 'error') {
                 setBooting(false)
               }
+              onPlayerInfo?.({ state, hasVideo: null })
+            },
+            onPlay: () => log.info('player', 'play', { label }),
+            onPause: () => log.info('player', 'pause', { label }),
+            onEnded: () => log.info('player', 'ended', { label }),
+            onError: (error) => {
+              log.error('player', 'error', { label, error: error.message, error })
+              setBooting(false)
             },
           }}
         />
@@ -68,9 +107,29 @@ export function Player({ src, label, kind }: Props) {
         >
           <MotionPhotoIcon size={24} />
         </div>
+
+        {blocked && (
+          <div className="pointer-events-none absolute bottom-2.5 left-2.5 right-2.5 z-10">
+            <span className="inline-flex max-w-full items-center rounded-[var(--radius)] bg-black/70 px-2 py-1 font-mono text-[0.65rem] uppercase tracking-wide text-amber-200 backdrop-blur-sm">
+              HEVC not supported · still only
+            </span>
+          </div>
+        )}
       </div>
 
-      <p className="shrink-0 text-xs text-(--muted)">Tap the photo to play.</p>
+      <p className="shrink-0 text-xs text-(--muted)">
+        {blocked
+          ? 'Still frame only — embedded motion video cannot play in this browser.'
+          : 'Tap the photo to play.'}
+      </p>
     </section>
   )
+}
+
+function describeSrc(src: MotionPhotoInput): string {
+  if (typeof src === 'string') return `url:${src.slice(0, 48)}`
+  if (src instanceof File) return `File:${src.name} (${src.size} B)`
+  if (src instanceof Blob) return `Blob:${src.size} B`
+  if (typeof src === 'object' && src && 'imgSrc' in src) return 'apple:{imgSrc,videoSrc}'
+  return typeof src
 }

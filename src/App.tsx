@@ -1,20 +1,30 @@
 import { useEffect, useState } from 'react'
+import type { PlayerState } from 'motion-photo'
 import { FileInput } from '@/components/FileInput'
 import { Player } from '@/components/Player'
 import { ThemeToggle } from '@/components/ThemeToggle'
 import { ErrorBanner } from '@/components/ErrorBanner'
 import { StagePlaceholder } from '@/components/StagePlaceholder'
 import { MotionPhotoIcon } from '@/components/MotionPhotoIcon'
+import { MetaPanel } from '@/components/MetaPanel'
+import { CodecWarning } from '@/components/CodecWarning'
 import {
   resolveMotionInput,
   toPlayerSrc,
   type ResolvedSource,
 } from '@/lib/resolve'
+import { log } from '@/lib/log'
 
 export default function App() {
   const [resolved, setResolved] = useState<ResolvedSource | null>(null)
   const [objectUrls, setObjectUrls] = useState<string[]>([])
   const [busy, setBusy] = useState(false)
+  const [playerState, setPlayerState] = useState<PlayerState | null>(null)
+  const [hasVideo, setHasVideo] = useState<boolean | null>(null)
+
+  useEffect(() => {
+    log.info('app', 'Motionphoto ready — open DevTools console for verbose logs')
+  }, [])
 
   useEffect(() => {
     return () => {
@@ -23,18 +33,30 @@ export default function App() {
   }, [objectUrls])
 
   const onFiles = async (files: FileList) => {
+    log.info('app', 'onFiles', {
+      count: files.length,
+      names: Array.from(files).map((f) => f.name),
+    })
     setBusy(true)
     setResolved(null)
+    setPlayerState(null)
+    setHasVideo(null)
     try {
       for (const url of objectUrls) URL.revokeObjectURL(url)
       const next = await resolveMotionInput(files)
-      if (next.kind === 'apple') {
-        setObjectUrls([next.src.imgSrc, next.src.videoSrc])
-      } else {
+      log.info(
+        'app',
+        `resolve → ${next.kind}`,
+        next.kind === 'error' ? next : { label: 'label' in next ? next.label : undefined },
+      )
+      if (next.kind === 'error') {
         setObjectUrls([])
+      } else {
+        setObjectUrls(next.objectUrls)
       }
       setResolved(next)
     } catch (err) {
+      log.error('app', 'onFiles failed', err)
       setObjectUrls([])
       setResolved({
         kind: 'error',
@@ -62,7 +84,7 @@ export default function App() {
         Skip to main content
       </a>
 
-      <aside className="flex shrink-0 flex-col gap-3 border-b border-(--border) bg-(--rail) px-3 py-3 sm:px-5 sm:py-4 lg:h-full lg:w-[20rem] lg:gap-4 lg:border-b-0 lg:border-r lg:px-5 lg:py-6">
+      <aside className="flex max-h-[42%] shrink-0 flex-col gap-2 overflow-y-auto border-b border-(--border) bg-(--rail) px-3 py-3 sm:px-5 sm:py-4 lg:max-h-none lg:h-full lg:w-[22rem] lg:gap-3 lg:border-b-0 lg:border-r lg:px-5 lg:py-5">
         <div className="flex items-center justify-between gap-3">
           <div className="min-w-0">
             <p className="inline-flex items-center gap-1.5 font-mono text-[0.65rem] uppercase tracking-wider text-(--muted)">
@@ -72,7 +94,7 @@ export default function App() {
             <h1 className="text-lg font-semibold tracking-[-0.03em] text-(--ink) sm:text-xl">
               Motionphoto
             </h1>
-            <p className="mt-0.5 hidden max-w-[34ch] text-xs leading-relaxed text-(--muted) sm:block lg:text-sm">
+            <p className="mt-0.5 hidden max-w-[34ch] text-xs leading-relaxed text-(--muted) lg:block">
               Play Samsung Motion Photos and Apple Live Photos in the browser.
             </p>
           </div>
@@ -85,16 +107,30 @@ export default function App() {
           <ErrorBanner message={resolved.message} onDismiss={() => setResolved(null)} />
         )}
 
+        {playable && playable.meta.videoPlayable === false && (
+          <CodecWarning
+            compact
+            codec={playable.meta.videoCodec}
+            reason={playable.meta.notes.find((n) => /HEVC|H\.265|playable|decode/i.test(n))}
+          />
+        )}
+
+        {playable && (
+          <MetaPanel
+            meta={playable.meta}
+            playerState={playerState}
+            hasVideo={
+              playable.meta.videoPlayable === false
+                ? false
+                : playable.meta.isMotion
+                  ? (hasVideo ?? true)
+                  : false
+            }
+          />
+        )}
+
         <p className="mt-auto hidden text-xs text-(--muted) lg:block">
-          Powered by{' '}
-          <a
-            href="https://github.com/wjsoj/motion-photo"
-            className="text-(--primary) underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--ring)"
-            rel="noreferrer"
-            target="_blank"
-          >
-            motion-photo
-          </a>
+          DevTools console: <span className="font-mono">[motionphoto]</span>
         </p>
       </aside>
 
@@ -109,6 +145,17 @@ export default function App() {
               src={toPlayerSrc(playable)}
               label={playable.label}
               kind={playable.kind}
+              playOnceOnLoad={playable.meta.videoPlayable !== false && playable.meta.isMotion}
+              videoCodec={playable.meta.videoCodec}
+              videoPlayable={playable.meta.videoPlayable}
+              blockedReason={playable.meta.notes.find((n) =>
+                /HEVC|H\.265|playable|decode|browser/i.test(n),
+              )}
+              onPlayerInfo={({ state }) => {
+                setPlayerState(state)
+                if (state === 'playing' || state === 'paused') setHasVideo(true)
+                if (state === 'error') setHasVideo(false)
+              }}
             />
           ) : (
             <StagePlaceholder busy={busy} />
